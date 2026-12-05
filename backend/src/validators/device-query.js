@@ -7,6 +7,31 @@ function invalid(message) {
   throw error;
 }
 const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const specificationAliases = {
+  cpu: ['CPU', 'cpu', 'processor', 'Loại CPU', 'Bộ xử lý'],
+  ram: ['RAM', 'ram', 'Dung lượng RAM', 'Bộ nhớ RAM'],
+  ssd: ['SSD', 'ssd', 'storage', 'HDD', 'hdd', 'Ổ cứng'],
+  resolution: ['resolution', 'Resolution', 'Độ phân giải', 'Độ phân giải màn hình'],
+};
+const resolutionPatterns = {
+  fullhd: String.raw`\b(?:full\s*hd|fhd|1080p|1920\s*[x×]\s*1080)\b`,
+  '4k': String.raw`\b(?:4k|uhd|2160p|3840\s*[x×]\s*2160|4096\s*[x×]\s*2160)\b`,
+};
+
+function specificationPattern(field, value) {
+  const compact = value.toLowerCase().replace(/\s/g, '');
+  if (field === 'resolution' && Object.hasOwn(resolutionPatterns, compact)) {
+    return resolutionPatterns[compact];
+  }
+  const capacity = /^(\d+)(gb|tb)$/.exec(compact);
+  if (capacity && ['ram', 'ssd'].includes(field)) {
+    const [, amount, unit] = capacity;
+    // The first capacity is installed. Later capacities may describe modules or upgrade limits.
+    return String.raw`^(?:(?!\b\d+\s*(?:gb|tb)\b)[\s\S])*?\b${amount}\s*${unit}\b`;
+  }
+  return escapeRegex(value);
+}
+
 const sorts = {
   newest: { createdAt: -1, _id: -1 },
   price_asc: { rentalPricePerDay: 1, _id: 1 },
@@ -51,7 +76,16 @@ export function parseDeviceQuery(query) {
     if (maxPrice !== undefined) filter.rentalPricePerDay.$lte = maxPrice;
   }
   for (const [key, value] of Object.entries(query)) {
-    if (key.startsWith('spec.')) filter[`specifications.${key.slice(5)}`] = { $regex: escapeRegex(value.trim()), $options: 'i' };
+    if (!key.startsWith('spec.')) continue;
+    const name = key.slice(5);
+    const field = name.toLowerCase();
+    const aliases = Object.hasOwn(specificationAliases, field) ? specificationAliases[field] : [name];
+    const regex = { $regex: specificationPattern(field, value.trim()), $options: 'i' };
+    if (aliases.length === 1) {
+      filter['specifications.' + name] = regex;
+    } else {
+      (filter.$and ??= []).push({ $or: aliases.map(alias => ({ ['specifications.' + alias]: regex })) });
+    }
   }
   if (query.configuration) {
     filter.$expr = { $anyElementTrue: [{ $map: {

@@ -9,11 +9,27 @@ test('filters combine search, category, price and multiple configuration fields'
   const result = parseDeviceQuery({ q: 'PC.*', category: '507f1f77bcf86cd799439011', minPrice: '0', maxPrice: '200000', 'spec.RAM': '16 GB', 'spec.CPU': 'i5', page: '2', limit: '5', sort: 'price_asc' });
   assert.equal(result.filter.$or[0].name.$regex, 'PC\\.\\*');
   assert.deepEqual(result.filter.rentalPricePerDay, { $gte: 0, $lte: 200000 });
-  assert.equal(result.filter['specifications.RAM'].$regex, '16 GB');
-  assert.equal(result.filter['specifications.CPU'].$regex, 'i5');
+  const [ram, cpu] = result.filter.$and.map(clause => clause.$or);
+  const ramPattern = new RegExp(ram[0]['specifications.RAM'].$regex, 'i');
+  assert.equal(ramPattern.test('16GB DDR5'), true);
+  assert.equal(ramPattern.test('16 GB DDR5'), true);
+  assert.equal(ramPattern.test('128GB (8x 16GB)'), false);
+  assert.equal(cpu[0]['specifications.CPU'].$regex, 'i5');
+  assert.equal(cpu[2]['specifications.processor'].$regex, 'i5');
   assert.equal(result.filter.category, '507f1f77bcf86cd799439011');
   assert.equal(result.page, 2);
   assert.equal(result.limit, 5);
+});
+
+test('catalog specification filters recognize installed SSD capacity and pixel resolutions', () => {
+  const { filter } = parseDeviceQuery({ 'spec.SSD': '2 TB', 'spec.resolution': '4K' });
+  const [storage, resolution] = filter.$and.map(clause => clause.$or[0]);
+  const storagePattern = new RegExp(storage['specifications.SSD'].$regex, 'i');
+  const resolutionPattern = new RegExp(resolution['specifications.resolution'].$regex, 'i');
+  assert.equal(storagePattern.test('Dell 2TB Enterprise SATA'), true);
+  assert.equal(storagePattern.test('512GB SSD, up to 2TB'), false);
+  assert.equal(resolutionPattern.test('3840 x 2160 pixels'), true);
+  assert.equal(resolutionPattern.test('1920 x 1080 pixels'), false);
 });
 
 test('defaults and general configuration search handle missing specs and literal regex', () => {

@@ -6,9 +6,17 @@ test('admin approves a request, confirms delivery and receives the device back',
   await page.addInitScript(() => sessionStorage.setItem('techrental-access-token', 'test-token'));
   await page.route('**/api/v1/auth/me', route => route.fulfill({ json: { user: { fullName: 'Admin', role: 'admin' } } }));
   await page.route('**/api/v1/admin/overview', route => route.fulfill({ json: { data: { pending: status === 'pending' ? 1 : 0 } } }));
-  await page.route('**/api/v1/admin/requests?*', route => route.fulfill({ json: { data: [record()], pagination: { total: 1, pages: 1 } } }));
+  const list = route => route.fulfill({ json: { data: [record()], pagination: { total: 1, pages: 1 } } });
+  await page.route('**/api/v1/admin/requests?*', list);
+  await page.route('**/api/v1/admin/returns?*', list);
   await page.route(`**/api/v1/admin/requests/${id}/*`, route => {
     const action = route.request().url().split('/').pop();
+    if (action === 'return-draft') {
+      const inspection = route.request().postDataJSON();
+      expect(inspection).toMatchObject({ goodQuantity: 1, damagedQuantity: 0 });
+      return route.fulfill({ json: { data: { _id: id, expectedQuantity: 1, ...inspection } } });
+    }
+    if (action === 'return') expect(route.request().postDataJSON()).toEqual({ receiptId: id });
     status = { approve: 'approved', handover: 'borrowed', return: 'completed' }[action];
     return route.fulfill({ json: { data: { _id: id, status } } });
   });
@@ -21,8 +29,12 @@ test('admin approves a request, confirms delivery and receives the device back',
   await expect(page.getByRole('dialog').getByText('0988123456')).toBeVisible();
   await page.getByRole('button', { name: 'Xác nhận đã giao hàng' }).click();
   await expect(page.getByRole('cell', { name: 'Đang thuê', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Quản lý trả thiết bị' }).click();
+  await expect(page).toHaveURL('/admin/returns');
   await page.getByRole('button', { name: 'Nhận lại thiết bị', exact: true }).click();
-  await page.getByRole('button', { name: 'Xác nhận đã nhận lại' }).click();
+  await page.getByRole('button', { name: 'Lưu phiếu trả' }).click();
+  await expect(page.getByRole('dialog').getByText(/Chờ xác nhận/)).toBeVisible();
+  await page.getByRole('button', { name: 'Xác nhận trả thiết bị' }).click();
   await expect(page.getByRole('cell', { name: 'Hoàn thành', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Giao hàng', exact: true })).toHaveCount(0);
 });

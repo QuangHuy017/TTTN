@@ -58,7 +58,7 @@ test('technical specifications match labeled rows, preserve newlines and expand 
   const table = page.getByRole('table', { name: 'Thông số kỹ thuật thiết bị' });
   await expect(table.getByRole('row').filter({ hasText: 'Dung lượng RAM' })).toContainText('16 GB');
   await expect(table.getByRole('row').filter({ hasText: 'Loại card đồ họa' })).toContainText('Neural Engine 16 lõi');
-  await expect(table.getByRole('row').filter({ hasText: 'Pin' })).toContainText('Đang cập nhật');
+  await expect(table.getByRole('row').filter({ hasText: 'Pin' })).toHaveCount(0);
   await expect(table.getByRole('cell', { name: 'GPU 10 lõi\nNeural Engine 16 lõi' })).toHaveCSS('white-space', 'pre-line');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Xem tất cả', exact: true }).click();

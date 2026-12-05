@@ -12,6 +12,8 @@ import { performRentalAction } from '../services/rental-workflow.service.js';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 import { fail } from '../validators/auth.js';
 import { DEVICE_STATUSES } from '../constants/domain.js';
+import { saveReturnDraft } from '../services/return-receipt.service.js';
+import maintenanceRouter from './maintenance.routes.js';
 import staffRouter from './staff.routes.js';
 import { withInventory, inventoryOf, bookedPeak } from '../services/inventory.service.js';
 
@@ -42,7 +44,9 @@ export function parseDevice(body) {
     if (typeof body.isPublished !== 'boolean') fail(400, 'Trạng thái hiển thị không hợp lệ.');
     data.isPublished = body.isPublished;
   }
-  for (const key of ['name', 'assetCode', 'category', 'status']) {
+  const requiredFields = ['name', 'category', 'status'];
+  if (body.assetCode !== undefined) requiredFields.push('assetCode');
+  for (const key of requiredFields) {
     if (typeof body[key] !== 'string' || !body[key].trim() || body[key].length > 200) fail(400, 'Vui lòng điền đầy đủ thông tin thiết bị.');
     data[key] = body[key].trim();
   }
@@ -63,6 +67,7 @@ export function parseDevice(body) {
 
 const router = Router();
 router.use(authenticate, authorize('admin', 'staff'));
+router.use('/maintenance', maintenanceRouter);
 router.use('/staff', authorize('admin'), staffRouter);
 router.post('/device-images', rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, message: { message: 'Đã tải quá nhiều ảnh. Vui lòng thử lại sau.' } }), express.raw({ type: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'], limit: '10mb' }), async (req, res) => {
   const mime = imageType(req.body);
@@ -92,6 +97,11 @@ router.get('/users', authorize('admin'), async (req, res) => {
 router.get('/devices', async (req, res) => {
   const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
   const filter = { deletedAt: null };
+  const { category } = req.query;
+  if (category !== undefined && category !== '') {
+    if (typeof category !== 'string' || !mongoose.isObjectIdOrHexString(category)) fail(400, 'Danh mục thiết bị không hợp lệ.');
+    filter.category = category;
+  }
   if (typeof req.query.q === 'string' && req.query.q.trim()) {
     const pattern = req.query.q.trim().slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     filter.$or = [{ name: { $regex: pattern, $options: 'i' } }, { assetCode: { $regex: pattern, $options: 'i' } }];
@@ -135,6 +145,10 @@ async function saveDevice(req, res) {
       input.stockQuantity ??= input.status === 'borrowed' ? 0 : 1;
       input.rentedQuantity = input.status === 'borrowed' && req.body.stockQuantity === undefined ? 1 : 0;
       if (input.stockQuantity === 0 && input.status === 'available') input.status = 'out_of_stock';
+      if (input.assetCode === undefined) {
+        input._id = new mongoose.Types.ObjectId();
+        input.assetCode = `TB-${input._id.toHexString().toUpperCase()}`;
+      }
       data = await Device.create(input);
     }
     if (!data) fail(404, 'Không tìm thấy thiết bị.');
@@ -155,23 +169,31 @@ router.delete('/devices/:id', async (req, res) => {
     RentalRequest.exists({ device: device._id, status: { $in: statuses } }),
     BorrowRequest.exists({ devices: device._id, status: { $in: statuses } }),
   ]);
+  if (device.maintenanceQuantity > 0) fail(409, 'Thiết bị còn số lượng chờ bảo trì. Vui lòng xử lý trước khi xóa.');
   if (device.status === 'borrowed' || inventoryOf(device).rentedQuantity > 0 || rental || borrow) fail(409, 'Thiết bị đang cho thuê hoặc có yêu cầu chưa hoàn tất. Vui lòng xử lý yêu cầu trước khi xóa.');
-  const data = await Device.findOneAndUpdate({ _id: req.params.id, deletedAt: null, status: { $ne: 'borrowed' } }, { $set: { deletedAt: new Date(), isPublished: false } }, { new: true });
+  const data = await Device.findOneAndUpdate({ _id: req.params.id, deletedAt: null, status: { $ne: 'borrowed' }, maintenanceQuantity: { $not: { $gt: 0 } } }, { $set: { deletedAt: new Date(), isPublished: false } }, { new: true });
   if (!data) fail(409, 'Thiết bị vừa thay đổi. Vui lòng tải lại danh sách.');
   res.json({ data: { _id: data._id }, message: 'Đã xóa thiết bị.' });
 });
-router.get('/requests', async (req, res) => {
+router.get(['/requests', '/returns'], async (req, res) => {
   const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
   const statuses = ['pending', 'approved', 'borrowed', 'completed', 'rejected', 'cancelled'];
-  const filter = statuses.includes(req.query.status) ? { status: req.query.status } : {};
+  const eligible = req.path === '/returns' ? ['borrowed', 'completed'] : statuses;
+  const filter = eligible.includes(req.query.status) ? { status: req.query.status } : req.path === '/returns' ? { status: { $in: eligible } } : {};
   const [data, total] = await Promise.all([
-    RentalRequest.find(filter).populate('device', 'name assetCode').sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 20).limit(20).lean(),
+    RentalRequest.find(filter).select('+returnDraft +returnReceipts').populate('device', 'name assetCode').populate('returnReceipts.confirmedBy', 'fullName').sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 20).limit(20).lean(),
     RentalRequest.countDocuments(filter),
   ]);
   res.json({ data, pagination: { page, total, pages: Math.ceil(total / 20) } });
 });
+router.patch('/requests/:id/return-draft', async (req, res) => {
+  res.json({ data: await saveReturnDraft(req.params.id, req.body, req.user._id) });
+});
 router.patch('/requests/:id/:action', async (req, res) => {
-  const data = await performRentalAction(req.params.id, req.params.action, req.user._id, req.body?.reason ?? '');
+  const { action, id } = req.params;
+  const receiptId = action === 'return' ? req.body?.receiptId ?? null : undefined;
+  if (receiptId != null && (typeof receiptId !== 'string' || !/^[a-f0-9]{24}$/i.test(receiptId))) fail(400, 'Vui lòng lập phiếu trả trước khi xác nhận.');
+  const data = await performRentalAction(id, action, req.user._id, req.body?.reason ?? '', new Date(), typeof receiptId === 'string' ? receiptId.toLowerCase() : receiptId);
   res.json({ data });
 });
 export default router;

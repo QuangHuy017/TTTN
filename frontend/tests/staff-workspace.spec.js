@@ -16,12 +16,13 @@ test('staff workspace supports devices and rentals while hiding admin account ma
   await expect(page.getByRole('link', { name: 'Tin nhắn khách hàng', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Thêm thiết bị', exact: true }).click();
   await page.getByLabel('Tên thiết bị', { exact: true }).fill('Laptop nhân viên thêm');
-  await page.getByLabel('Mã tài sản', { exact: true }).fill('STAFF-01');
+  await expect(page.locator('input[readonly]')).toHaveValue('Tự động tạo khi lưu');
   await page.getByRole('combobox', { name: 'Danh mục', exact: true }).selectOption(id);
   await page.getByLabel('Giá thuê / ngày (VND)').fill('100000');
   await page.getByRole('button', { name: 'Lưu thiết bị', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Đã lưu thiết bị');
   expect(saved.name).toBe('Laptop nhân viên thêm');
+  expect(saved.assetCode).toBeUndefined();
   await page.getByRole('link', { name: 'Yêu cầu thuê', exact: true }).click();
   await page.getByRole('button', { name: 'Duyệt đơn', exact: true }).click();
   await page.getByRole('button', { name: 'Xác nhận duyệt', exact: true }).click();

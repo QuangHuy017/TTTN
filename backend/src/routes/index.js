@@ -7,10 +7,15 @@ import adminRouter from './admin.routes.js';
 import favoriteRouter from './favorite.routes.js';
 import notificationRouter from './notification.routes.js';
 import chatRouter from './chat.routes.js';
+import { getDeviceReviews, saveDeviceReview } from '../controllers/device-review.controller.js';
+import { authenticate, authorize } from '../middlewares/auth.middleware.js';
+
 const router = Router();
 router.get('/health', getHealth);
 router.get('/devices', getDevices);
 router.get('/devices/:id', getDevice);
+router.get('/devices/:id/reviews', getDeviceReviews);
+router.put('/devices/:id/reviews', authenticate, authorize('renter'), saveDeviceReview);
 router.get('/categories', getCategories);
 router.use('/auth', authRouter);
 router.use('/rental-requests', rentalRouter);

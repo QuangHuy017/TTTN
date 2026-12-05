@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import request from 'supertest';
 import express from 'express';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import app from '../src/app.js';
 import User from '../src/models/User.js';
 import { env } from '../src/config/env.js';
@@ -120,4 +121,16 @@ test('profile updates only the authenticated user name and never exposes passwor
   assert.deepEqual(update.mock.calls[0].arguments[1], { $set: { fullName: 'Updated Name' } });
   assert.equal(result.body.user.password, undefined);
   assert.equal(result.body.user.passwordHash, undefined);
+});
+
+test('login retries a transient MongoDB error and returns 503 if the outage persists', async t => {
+  const user = { ...account, password: 'ExamplePass123' };
+  const findOne = t.mock.method(User, 'findOne', () => ({ select: async () => {
+    if (findOne.mock.callCount() === 2) return user;
+    throw new mongoose.mongo.MongoNetworkError('Test outage');
+  } }));
+  const login = () => request(app).post('/api/v1/auth/login').send({ email: account.email, password: user.password });
+  assert.equal((await login()).status, 200);
+  assert.equal((await login()).status, 503);
+  assert.equal(findOne.mock.callCount(), 4);
 });

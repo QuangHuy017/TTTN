@@ -74,3 +74,46 @@ test('reject works without a device and retains the reason and reviewer', async 
   assert.equal(result.status, 'rejected');
   assert.equal(update.mock.calls[0].arguments[1].$set.rejectionReason, 'Lịch không phù hợp');
 });
+
+test('confirmed receipts account for partial and damaged returns and only apply once', async t => {
+  const request = { ...input, quantity: 4, status: 'borrowed', returnReceipts: [] };
+  const device = { ...asset, status: 'borrowed', stockQuantity: 0, rentedQuantity: 4 };
+  const receiptId = '507f1f77bcf86cd799439014';
+  const finalId = '507f1f77bcf86cd799439015';
+  const draft = (_id, expectedQuantity, goodQuantity, damagedQuantity) => {
+    const data = { _id, expectedQuantity, goodQuantity, damagedQuantity };
+    return { ...data, toObject: () => data };
+  };
+  request.returnDraft = draft(receiptId, 4, 1, 1);
+  t.mock.method(mongoose.connection, 'transaction', async callback => callback({}));
+  t.mock.method(RentalRequest, 'findById', () => ({
+    select() { return this; },
+    session: async () => request,
+  }));
+  t.mock.method(Device, 'findOneAndUpdate', async () => device);
+  const updateDevice = t.mock.method(Device, 'updateOne', async (_filter, update) => {
+    Object.assign(device, update.$set);
+    return { modifiedCount: 1 };
+  });
+  t.mock.method(RentalRequest, 'findOneAndUpdate', async (filter, update) => {
+    assert.equal(filter['returnDraft._id'], request.returnDraft._id);
+    request.returnReceipts.push(update.$push.returnReceipts);
+    delete request.returnDraft;
+    return Object.assign(request, update.$set);
+  });
+  const confirm = receipt => performRentalAction(id, 'return', 'admin', '', new Date(), receipt);
+  await assert.rejects(confirm(finalId), error => error.status === 409);
+  assert.equal((await confirm(receiptId)).status, 'borrowed');
+  assert.equal(request.returnedQuantity, 2);
+  assert.equal(device.stockQuantity, 1);
+  assert.equal(device.rentedQuantity, 2);
+  assert.equal(device.maintenanceQuantity, 1);
+  await confirm(receiptId);
+  assert.equal(updateDevice.mock.calls.length, 1);
+  request.returnDraft = draft(finalId, 2, 2, 0);
+  assert.equal((await confirm(finalId)).status, 'completed');
+  assert.equal(device.stockQuantity, 3);
+  assert.equal(device.rentedQuantity, 0);
+  assert.equal(device.maintenanceQuantity, 1);
+  assert.equal(request.returnReceipts.length, 2);
+});

@@ -1,4 +1,6 @@
 import User from '../models/User.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isDatabaseUnavailable } from '../config/database.js';
 import { verifyPassword } from '../utils/password.js';
 import { timingSafeEqual } from 'node:crypto';
 import { signAccessToken } from '../utils/token.js';
@@ -32,7 +34,15 @@ export async function passwordMatches(user, password) {
   return matches;
 }
 export async function login({ email, password }) {
-  const user = await User.findOne({ email }).select('+password +passwordHash');
+  const findUser = () => User.findOne({ email }).select('+password +passwordHash');
+  let user;
+  try {
+    user = await findUser();
+  } catch (error) {
+    if (!isDatabaseUnavailable(error)) throw error;
+    await delay(500);
+    user = await findUser();
+  }
   if (!user || !await passwordMatches(user, password) || !user.isActive || user.deletedAt) fail(401, 'Invalid email or password');
   return authResponse(user);
 }

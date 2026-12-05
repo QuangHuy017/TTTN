@@ -87,6 +87,11 @@ test('admin can create and edit devices; duplicates and missing categories are h
   const updated = await call('patch', `/${id}`);
   assert.equal(updated.status, 200);
   assert.equal(updated.body.data.assetCode, input.assetCode);
+  const { assetCode, ...withoutCode } = input;
+  const generated = await request(app).post('/api/v1/admin/devices').set('Authorization', `Bearer ${signAccessToken(user)}`).send(withoutCode);
+  assert.equal(generated.status, 201);
+  assert.match(generated.body.data.assetCode, /^TB-[A-F0-9]{24}$/);
+  assert.notEqual(generated.body.data.assetCode, assetCode);
   create.mock.mockImplementation(async () => { const error = new Error(); error.code = 11000; throw error; });
   assert.equal((await call('post')).status, 409);
   category.mock.mockImplementation(async () => null);

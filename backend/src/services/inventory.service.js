@@ -25,7 +25,8 @@ export function peakQuantity(bookings, start, end) {
 }
 export async function bookedPeak(deviceId, session, excludingId, start, end) {
   const dates = start && end ? { startAt: { $lt: end }, endAt: { $gt: start } } : {};
-  const bookings = await RentalRequest.find({ device: deviceId, status: { $in: ['approved', 'borrowed'] }, ...(excludingId ? { _id: { $ne: excludingId } } : {}), ...dates }).select('quantity startAt endAt').session(session).lean();
+  const bookings = await RentalRequest.find({ device: deviceId, status: { $in: ['approved', 'borrowed'] }, ...(excludingId ? { _id: { $ne: excludingId } } : {}), ...dates }).select('quantity returnedQuantity startAt endAt').session(session).lean();
   const legacy = await BorrowRequest.find({ devices: deviceId, status: { $in: ['approved', 'borrowed'] }, ...dates }).select('startAt endAt').session(session).lean();
-  return peakQuantity([...bookings, ...legacy.map(item => ({ ...item, quantity: 1 }))], start, end);
+  const remaining = bookings.map(item => ({ ...item, quantity: (item.quantity || 1) - (item.returnedQuantity || 0) })).filter(item => item.quantity > 0);
+  return peakQuantity([...remaining, ...legacy.map(item => ({ ...item, quantity: 1 }))], start, end);
 }

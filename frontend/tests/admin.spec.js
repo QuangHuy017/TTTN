@@ -5,7 +5,11 @@ test('admin dashboard, device editor and mobile layout', async ({ page }) => {
   let saved;
   let uploaded = 0;
   await page.route('**/api/v1/auth/me', route => route.fulfill({ json: { user: admin } }));
-  await page.route('**/api/v1/admin/overview', route => route.fulfill({ json: { data: { devices: 15, available: 12, maintenance: 3, users: 5, requests: 1, pending: 1, active: 0, completed: 0 } } }));
+  let overviewAttempts = 0;
+  await page.route('**/api/v1/admin/overview', route => {
+    if (++overviewAttempts === 1) return route.fulfill({ status: 503, json: { message: 'Database unavailable' } });
+    return route.fulfill({ json: { data: { devices: 15, available: 12, maintenance: 3, users: 5, requests: 1, pending: 1, active: 0, completed: 0 } } });
+  });
   await page.route('**/api/v1/admin/requests?*', route => route.fulfill({ json: { data: [], pagination: { total: 0, pages: 0 } } }));
   await page.route('**/api/v1/admin/devices?*', route => route.fulfill({ json: { data: [], pagination: { total: 0, pages: 0 } } }));
   await page.route('**/api/v1/categories', route => route.fulfill({ json: { data: [{ _id: '507f1f77bcf86cd799439011', name: 'Máy tính' }] } }));
@@ -21,17 +25,19 @@ test('admin dashboard, device editor and mobile layout', async ({ page }) => {
   await page.getByLabel('Chọn ảnh thiết bị').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('test-image') });
   await expect(page.getByAltText('Ảnh thiết bị 1', { exact: true })).toBeVisible();
   await page.getByLabel('Tên thiết bị', { exact: true }).fill('Laptop mới');
-  await page.getByLabel('Mã tài sản').fill('NEW-01');
+  await expect(page.locator('input[readonly]')).toHaveValue('Tự động tạo khi lưu');
   await page.getByRole('combobox', { name: 'Danh mục', exact: true }).selectOption('507f1f77bcf86cd799439011');
   await page.getByLabel('Giá thuê / ngày (VND)').fill('100000');
   await page.getByLabel('Số lượng trong kho', { exact: true }).fill('45');
   await page.getByLabel('Dung lượng RAM', { exact: true }).fill('16GB');
   await page.getByLabel('Loại card đồ họa', { exact: true }).fill('GPU 10 lõi\nNeural Engine 16 lõi');
   await page.getByRole('button', { name: 'Lưu thiết bị' }).click();
-  await expect(page.getByRole('status')).toContainText('Đã lưu thiết bị thành công');
+  await expect(page.getByRole('status').filter({ hasText: 'Đã lưu thiết bị thành công' })).toBeVisible();
   expect(saved.rentalPricePerDay).toBe(100000);
   expect(saved.stockQuantity).toBe(45);
   expect(saved.name).toBe('Laptop mới');
+  expect(saved.assetCode).toBeUndefined();
+  expect(overviewAttempts).toBe(2);
   expect(saved.specifications.RAM).toBe('16GB');
   expect(saved.specifications.GPU).toBe('GPU 10 lõi\nNeural Engine 16 lõi');
   expect(uploaded).toBe(1);
@@ -135,7 +141,7 @@ test('admin edits availability, confirms deletion and sees active rental errors'
 test('inventory table shows product image, 45 warehouse units and rented units; edit saves stock', async ({ page }) => {
   const id = '507f1f77bcf86cd799439011';
   const category = { _id: id, name: 'Máy tính' };
-  let device = { _id: id, name: 'Laptop tồn kho', assetCode: 'STOCK-01', category, status: 'available', stockQuantity: 45, rentedQuantity: 5, rentalPricePerDay: 100000, images: [{ publicId: 'stock-photo', url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jS1kAAAAASUVORK5CYII=' }] };
+  let device = { _id: id, name: 'Laptop tồn kho', assetCode: 'STOCK-01', specifications: { RAM: '16 GB' }, category, status: 'available', stockQuantity: 45, rentedQuantity: 5, rentalPricePerDay: 100000, images: [{ publicId: 'stock-photo', url: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jS1kAAAAASUVORK5CYII=' }] };
   await page.addInitScript(() => sessionStorage.setItem('techrental-access-token', 'test-token'));
   await page.route('**/api/v1/auth/me', route => route.fulfill({ json: { user: admin } }));
   await page.route('**/api/v1/admin/overview', route => route.fulfill({ json: { data: {} } }));
@@ -146,6 +152,10 @@ test('inventory table shows product image, 45 warehouse units and rented units; 
   await expect(page.getByAltText('Laptop tồn kho', { exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: '45 máy Đang thuê: 5', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Sửa Laptop tồn kho' }).click();
+  await expect(page.getByLabel('Dung lượng RAM', { exact: true })).toHaveValue('16 GB');
+  await expect(page.getByLabel('Pin', { exact: true })).toBeHidden();
+  await page.getByText('Bổ sung thông số theo danh mục', { exact: true }).click();
+  await expect(page.getByLabel('Pin', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Số lượng trong kho', { exact: true })).toHaveValue('45');
   await page.getByLabel('Số lượng trong kho', { exact: true }).fill('40');
   await page.getByRole('button', { name: 'Lưu thiết bị' }).click();

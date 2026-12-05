@@ -19,6 +19,7 @@ const schema = new Schema({
   category: { type: Schema.Types.ObjectId, ref: 'Category', required: true },
   status: { type: String, enum: DEVICE_STATUSES, default: 'available' },
   stockQuantity: { type: Number, min: 0, max: 1000000, validate: Number.isInteger },
+  maintenanceQuantity: { type: Number, min: 0, validate: Number.isInteger },
   rentedQuantity: { type: Number, min: 0, max: 1000000, validate: Number.isInteger },
   location: String,
   condition: String,

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Eye, EyeOff, ArrowRight, ShieldCheck, Check, Laptop } from "lucide-react";
 import StoreLayout from "../components/layout/StoreLayout.jsx";
 import { apiRequest } from "../services/api.js";
@@ -9,6 +9,11 @@ import "../styles/auth.css";
 
 export default function AuthPage({ registration = false }) {
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const reviewDeviceId = state?.reviewDeviceId;
+  const customerDestination = typeof reviewDeviceId === 'string' && /^[a-f0-9]{24}$/i.test(reviewDeviceId)
+    ? '/thiet-bi/' + reviewDeviceId + '#danh-gia'
+    : '/thiet-bi';
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -24,14 +29,18 @@ export default function AuthPage({ registration = false }) {
     try {
       const result = await apiRequest(`/auth/${registration ? "register" : "login"}`, { method: "POST", body: JSON.stringify(body) });
       sessionStorage.setItem("techrental-access-token", result.accessToken);
-      navigate(result.user?.role === 'admin' ? '/admin' : result.user?.role === 'staff' ? '/nhan-vien/quan-ly/devices' : '/thiet-bi', { replace: true });
+      navigate(result.user?.role === 'admin' ? '/admin' : result.user?.role === 'staff' ? '/nhan-vien/quan-ly/devices' : customerDestination, { replace: true });
     } catch (err) {
+      if (err.status >= 500 || err instanceof TypeError) {
+        setError("Máy chủ tạm thời chưa sẵn sàng. Vui lòng thử lại sau.");
+        return;
+      }
       setError(err.status === 409 ? "Email này đã được đăng ký. Hãy đăng nhập hoặc sử dụng email khác." : err.status === 401 ? "Email hoặc mật khẩu không đúng." : err.status === 429 ? "Bạn đã thử quá nhiều lần. Vui lòng thử lại sau." : "Không thể hoàn tất. Vui lòng kiểm tra thông tin và thử lại.");
     } finally { setBusy(false); }
   }
   return <StoreLayout><main className="auth-page site-container"><Link className="auth-back" to="/">← Về trang chủ</Link><div className="auth-card">
     <section className="auth-story"><div className="auth-story-label"><Laptop size={18} /> TECHRENTAL</div><h2>Thiết bị sẵn sàng.<br />Công việc trọn vẹn.</h2><p>Giải pháp thuê thiết bị linh hoạt, đồng hành cùng công việc của bạn mỗi ngày.</p><div className="auth-story-image"><img src="/images/office.jpg" alt="Không gian làm việc với thiết bị công nghệ" /><span><ShieldCheck size={17} /> An tâm từ lựa chọn đến bàn giao</span></div><ul>{["Lựa chọn thiết bị phù hợp nhu cầu", "Gửi yêu cầu thuê nhanh chóng", "Thông tin và chi phí rõ ràng"].map(text => <li key={text}><Check size={16} />{text}</li>)}</ul></section>
-    <section className="auth-form-section"><div className="auth-page-tabs"><Link to="/dang-nhap" className={!registration ? "active" : ""} aria-current={!registration ? "page" : undefined}>Đăng nhập</Link><Link to="/dang-ky" className={registration ? "active" : ""} aria-current={registration ? "page" : undefined}>Đăng ký</Link></div><p className="auth-kicker">TÀI KHOẢN TECHRENTAL</p><h1>{registration ? "Tạo tài khoản của bạn" : "Chào mừng trở lại!"}</h1><p className="auth-intro">{registration ? "Chỉ vài thông tin để bắt đầu cùng TechRental." : "Đăng nhập để tiếp tục hành trình cùng TechRental."}</p>
+    <section className="auth-form-section"><div className="auth-page-tabs"><Link to="/dang-nhap" state={state} className={!registration ? "active" : ""} aria-current={!registration ? "page" : undefined}>Đăng nhập</Link><Link to="/dang-ky" state={state} className={registration ? "active" : ""} aria-current={registration ? "page" : undefined}>Đăng ký</Link></div><p className="auth-kicker">TÀI KHOẢN TECHRENTAL</p><h1>{registration ? "Tạo tài khoản của bạn" : "Chào mừng trở lại!"}</h1><p className="auth-intro">{registration ? "Chỉ vài thông tin để bắt đầu cùng TechRental." : "Đăng nhập để tiếp tục hành trình cùng TechRental."}</p>
       <form className="auth-form" onSubmit={submit}><fieldset disabled={busy}>
         {registration && <label>Họ và tên <span>*</span><input name="fullName" required minLength={2} maxLength={100} autoComplete="name" placeholder="Nguyễn Văn An" /></label>}
         <label>Email <span>*</span><input name="email" type="email" required maxLength={254} autoComplete="email" placeholder="ban@example.com" /></label>
